@@ -1,5 +1,9 @@
 import math
 
+# Define base-to-int mapping and vice versa -- global variables
+encoding = {"A": 0, "C": 1, "G": 2, "T": 3}
+decoding = {v: k for k, v in encoding.items()}
+
 
 def find_shift(i: int) -> int:
     """
@@ -17,9 +21,8 @@ def find_shift(i: int) -> int:
     base_position_in_byte = i % 4
     return shifts[base_position_in_byte]
 
-def encode_base(base: str):
+def encode_base(base: str, encoding: dict[str, int]) -> int:
     """Encode a string representation of a base into decimal."""
-    encoding = {"A": 0, "C": 1, "G": 2, "T": 3}
     return encoding[base]
 
 def pack_dna(text)-> bytearray:
@@ -33,7 +36,7 @@ def pack_dna(text)-> bytearray:
         byte_index = i // 4
 
         # Encode the base as an integer representable in 2 bits
-        encoded_base = encode_base(base)
+        encoded_base = encode_base(base, encoding)
 
         # Determine how many bits to shift the encoded base
         shift = find_shift(i)
@@ -48,55 +51,28 @@ def pack_dna(text)-> bytearray:
 
     return packed
 
-def get_kmer(buffer, i, k):
-    # Which byte does this kmer start in?
-    byte_index = i // 4
-
-    # Where in the byte does the kmer start?
-    offset = i % 4
-
-    # How many bits per kmer?
-    bits_per_kmer = k * 2
-
-    # Each base occupies 2 bits, and we must include any bits
-    # that precede our k-mer in the first byte, since we can
-    # only retrieve whole bytes from the buffer.
-    bits_needed = bits_per_kmer + offset * 2
+def get_first_kmer(buffer: memoryview, bits_per_kmer: int, i: int) -> int:
 
     # How many bytes to retrieve based on the bits?
-    nbytes = math.ceil(bits_needed / 8)
+    nbytes = math.ceil(bits_per_kmer / 8)
 
     # Access the needed bytes from the buffer
-    chunk = int.from_bytes(
-        buffer[byte_index:byte_index + nbytes],
-        "big" # this is the encoding (big-endian)
-    )
+    chunk = int.from_bytes(buffer[i:nbytes], "big")
 
     # How many extra bits follow our kmer?
-    # (bits_needed includes the ones preceding)
-    shift = 8 * nbytes - bits_needed
+    shift = 8 * nbytes - (nbytes / 2)
 
     # Remove the bits following our kmer
     chunk = chunk >> shift
 
-    # Shift a single 1 to the left by the number of bits
-    # required to represent a k-mer.
-    mask = 1 << bits_per_kmer
+    return chunk
 
-    # Create a mask with exactly 2*k consecutive 1s from the right
-    mask = mask - 1
 
-    # Zero out any preceding bits that we don't want
-    kmer = chunk & mask
-
-    return kmer
-
-def decode_kmer(kmer: int, k: int) -> str:
+def decode_kmer(kmer: int, k: int, decoding: dict[int, str]) -> str:
     """Decode a bitwise representation of a k-mer into DNA."""
-    decoding = {0: "A", 1: "C", 2: "G", 3: "T"}
     bases = []
 
-    for _ in range(k): #the _ lets us say "repeat this operation k times, but I need to access which iteration we're on."
+    for _ in range(k): #the `_` lets us say "repeat this operation k times, but I don't need to access the iteration #."
         # Retain only the rightmost two bits
         encoded_base = kmer & 0b11
 
@@ -117,28 +93,46 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     Reverse complements are counted separately.
     """
 
+
     # Encode the sequence bit-wise and use memoryview to expose the C-level buffer interface
     buffer = memoryview(pack_dna(text))
 
-    kmers = []
-    for i in range(0, len(text) - k + 1):
-        kmers.append(get_kmer(buffer, i, k))
-
-    counts = [0] * 2**(2*k)
-    for kmer in kmers:
-        counts[kmer] +=1
-
-    # Decode and return counts
-    result = {}
-
-    # The index of each counter is the encoded k-mer
-    for encoded_kmer, count in enumerate(counts):
-        # Only decode k-mers that were actually observed
-        if count > 0:
-            decoded_kmer = decode_kmer(encoded_kmer, k)
-            result[decoded_kmer] = count
-
-    return result
+    # For a given k, we need a minimum of ceil(k / 4)
+    # bytes to represent a k-mer, so we will need to extract
+    # that number of bytes to start
+    nbytes = (k + 3) // 4
 
 
+    # Once the start of the sliding window moves beyond
+    # a byte, we no longer need to retain that byte.
 
+    last_kmer = get_first_kmer(buffer, k * 2)
+    kmers = [last_kmer]
+
+    i = 1
+    while i < len(buffer) - k + 1:
+        next_base = int.from_bytes(buffer[i:nbytes], "big")
+
+
+    # for i in range(0, len(text) - k + 1):
+    #     kmers.append(get_kmer(buffer, i, k))
+    #
+    # counts = [0] * 2**(2*k)
+    # for kmer in kmers:
+    #     counts[kmer] +=1
+    #
+    # # Decode and return counts
+    # result = {}
+    #
+    # # The index of each counter is the encoded k-mer
+    # for encoded_kmer, count in enumerate(counts):
+    #     # Only decode k-mers that were actually observed
+    #     if count > 0:
+    #         decoded_kmer = decode_kmer(encoded_kmer, k)
+    #         result[decoded_kmer] = count
+    #
+    # return result
+
+
+
+count_kmers("ACGT", 3)
