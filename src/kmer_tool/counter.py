@@ -51,21 +51,30 @@ def pack_dna(text)-> bytearray:
 
     return packed
 
-def get_first_kmer(buffer: memoryview, bits_per_kmer: int, i: int) -> int:
-
-    # How many bytes to retrieve based on the bits?
-    nbytes = math.ceil(bits_per_kmer / 8)
-
+def get_chunk(buffer: memoryview, start: int, nbytes: int) -> memoryview:
     # Access the needed bytes from the buffer
-    chunk = int.from_bytes(buffer[i:nbytes], "big")
+    return buffer[start:start + nbytes]
 
-    # How many extra bits follow our kmer?
-    shift = 8 * nbytes - (nbytes / 2)
+def get_kmers(chunk: memoryview, bits_per_kmer: int, start: int) -> list[int]:
 
-    # Remove the bits following our kmer
-    chunk = chunk >> shift
+    bits_in_chunk = chunk.nbytes * 8
+    chunk_int = int.from_bytes(chunk, "big")
 
-    return chunk
+    # Create a mask that is 100000 (1 digit longer than kmer) and then subtract one to get 011111
+    mask = (1 << bits_per_kmer) - 1
+
+    # Generate k-mers
+    kmers = []
+    for i in range(start, bits_in_chunk - bits_per_kmer + 1, 2):
+        # Identify the bits following the k-mer
+        shift = bits_in_chunk - bits_per_kmer - i
+
+        # Remove bits following and preceding the k-mer
+        kmer = (chunk_int >> shift) & mask
+
+        kmers.append(kmer)
+
+    return kmers
 
 
 def decode_kmer(kmer: int, k: int, decoding: dict[int, str]) -> str:
@@ -92,7 +101,9 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     dictionary if k exceeds len(text). The CLI guarantees k >= 1 and A/C/G/T input.
     Reverse complements are counted separately.
     """
-
+    # Create an empty array where we can store counts with direct indexing
+    # Note: this direct indexing approach may cause memory issues at large k
+    counts = [0] * 2**(2*k)
 
     # Encode the sequence bit-wise and use memoryview to expose the C-level buffer interface
     buffer = memoryview(pack_dna(text))
@@ -101,38 +112,43 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     # bytes to represent a k-mer, so we will need to extract
     # that number of bytes to start
     nbytes = (k + 3) // 4
+    chunk = get_chunk(buffer, 0, nbytes)
+
+    # Get kmers from the first chunk & count
+    kmers = get_kmers(chunk, k*2, 0)
+    for kmer in kmers:
+        counts[kmer] += 1
+
+    mask = (1 << k * 2) - 1
+    kmer = kmers[-1]
+
+    # Read the rest of the sequence one byte at a time
+    for next_byte in buffer[nbytes-1:]:
+
+        # Append four new nucleotides
+        chunk = (kmer << 8) | next_byte
+
+        # Extract the four newly available k-mers
+        for shift in (6, 4, 2, 0):
+            kmer = (chunk >> shift) & mask
+            counts[kmer] += 1
 
 
-    # Once the start of the sliding window moves beyond
-    # a byte, we no longer need to retain that byte.
+    # Handle last byte
+    next_byte = buffer[nbytes]
+    padding_bits = ((-len(text)) % 4) * 2
+    # Append four new nucleotides
+    chunk = (kmer << 8) | next_byte
+    for shift in range(6, padding_bits - 1, -2):
+        kmer = (chunk >> shift) & mask
+        counts[kmer] += 1
 
-    last_kmer = get_first_kmer(buffer, k * 2)
-    kmers = [last_kmer]
+    #assert sum(counts) == max(0, len(text) - k + 1)
 
-    i = 1
-    while i < len(buffer) - k + 1:
-        next_base = int.from_bytes(buffer[i:nbytes], "big")
-
-
-    # for i in range(0, len(text) - k + 1):
-    #     kmers.append(get_kmer(buffer, i, k))
-    #
-    # counts = [0] * 2**(2*k)
-    # for kmer in kmers:
-    #     counts[kmer] +=1
-    #
-    # # Decode and return counts
-    # result = {}
-    #
-    # # The index of each counter is the encoded k-mer
-    # for encoded_kmer, count in enumerate(counts):
-    #     # Only decode k-mers that were actually observed
-    #     if count > 0:
-    #         decoded_kmer = decode_kmer(encoded_kmer, k)
-    #         result[decoded_kmer] = count
-    #
-    # return result
+    for i, count in enumerate(counts):
+        if count > 0:
+            print(i, decode_kmer(i, k, decoding), count)
 
 
 
-count_kmers("ACGT", 3)
+count_kmers("ACGTA", 3)
