@@ -1,9 +1,9 @@
 import math
 
-# Define base-to-int mapping and vice versa -- global variables
+# Define global variables to convert DNA <--> int and decode 2-bit encoding
 encoding = {"A": 0, "C": 1, "G": 2, "T": 3}
 decoding = {v: k for k, v in encoding.items()}
-
+shifts = [6, 4, 2, 0]
 
 def find_shift(i: int) -> int:
     """
@@ -17,7 +17,6 @@ def find_shift(i: int) -> int:
 
     i:  is the index of the base in the original DNA sequence.
     """
-    shifts = [6, 4, 2, 0]
     base_position_in_byte = i % 4
     return shifts[base_position_in_byte]
 
@@ -94,6 +93,17 @@ def decode_kmer(kmer: int, k: int, decoding: dict[int, str]) -> str:
     # We decoded from right to left, so reverse the sequence
     return "".join(reversed(bases))
 
+def convert_to_dict(counts: list[int], k: int) -> dict[str, int]:
+    """Convert direct access storage to dictionary using the index to
+    find the associated k-mer. This conversion will slow down the analysis
+    so may be removable when optimizing depending on the pipeline"""
+    ct_dict = {}
+    for i, count in enumerate(counts):
+        decoded = decode_kmer(count, k, decoding)
+        ct_dict[decoded] = count
+
+    return ct_dict
+
 def count_kmers(text: str, k: int) -> dict[str, int]:
     """Count overlapping, case-sensitive k-mers in uppercase DNA text.
 
@@ -101,9 +111,13 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     dictionary if k exceeds len(text). The CLI guarantees k >= 1 and A/C/G/T input.
     Reverse complements are counted separately.
     """
+
     # Create an empty array where we can store counts with direct indexing
     # Note: this direct indexing approach may cause memory issues at large k
-    counts = [0] * 2**(2*k)
+    counts = [0] * 2 ** (2 * k)
+
+    if k > len(text):
+        return counts
 
     # Encode the sequence bit-wise and use memoryview to expose the C-level buffer interface
     buffer = memoryview(pack_dna(text))
@@ -114,41 +128,62 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     nbytes = (k + 3) // 4
     chunk = get_chunk(buffer, 0, nbytes)
 
-    # Get kmers from the first chunk & count
-    kmers = get_kmers(chunk, k*2, 0)
-    for kmer in kmers:
-        counts[kmer] += 1
-
+    # Create a mask containing 2*k consecutive 1s
     mask = (1 << k * 2) - 1
-    kmer = kmers[-1]
 
-    # Read the rest of the sequence one byte at a time
-    for next_byte in buffer[nbytes-1:]:
+    # Determine how many bits in the final byte are padding
+    padding_bits = ((-len(text)) % 4) * 2
+
+    # Check whether the initial chunk contains the entire sequence
+    if nbytes < buffer.nbytes:
+
+        # Get kmers from the first chunk & count
+        kmers = get_kmers(chunk, k*2, 0)
+        for kmer in kmers:
+            counts[kmer] += 1
+
+        kmer = kmers[-1]
+
+        # Read the rest of the sequence one byte at a time
+        # (excluding the last byte, which may contain padding)
+        for next_byte in buffer[nbytes:-1]:
+
+            # Append four new nucleotides
+            chunk = (kmer << 8) | next_byte
+
+            # Extract the four newly available k-mers
+            for shift in (6, 4, 2, 0):
+                kmer = (chunk >> shift) & mask
+                counts[kmer] += 1
+
+        # Handle last byte
+        next_byte = buffer[-1]
 
         # Append four new nucleotides
         chunk = (kmer << 8) | next_byte
 
-        # Extract the four newly available k-mers
-        for shift in (6, 4, 2, 0):
-            kmer = (chunk >> shift) & mask
-            counts[kmer] += 1
+        # The first new k-mer includes only one base from the new byte
+        first_shift = 6
 
+    else:
+        # The initial chunk is also the final chunk
+        # Determine how many bits follow the first k-mer
+        first_shift = chunk.nbytes * 8 - k * 2
 
-    # Handle last byte
-    next_byte = buffer[nbytes]
-    padding_bits = ((-len(text)) % 4) * 2
-    # Append four new nucleotides
-    chunk = (kmer << 8) | next_byte
-    for shift in range(6, padding_bits - 1, -2):
+        # Convert the memoryview to an integer for bitwise operations
+        chunk = int.from_bytes(chunk, "big")
+
+    # Handles padding at the end (for last chunk)
+    for shift in range(first_shift, padding_bits - 1, -2):
         kmer = (chunk >> shift) & mask
         counts[kmer] += 1
 
+    # Optional test (will slow down runtime)
     #assert sum(counts) == max(0, len(text) - k + 1)
 
-    for i, count in enumerate(counts):
-        if count > 0:
-            print(i, decode_kmer(i, k, decoding), count)
+    # Optional print statement for testing / developing
+    # for i, count in enumerate(counts):
+    #     if count > 0:
+    #         print(i, decode_kmer(i, k, decoding), count)
 
-
-
-count_kmers("ACGTA", 3)
+    return convert_to_dict(counts, k)
