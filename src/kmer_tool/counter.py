@@ -99,8 +99,9 @@ def convert_to_dict(counts: list[int], k: int) -> dict[str, int]:
     so may be removable when optimizing depending on the pipeline"""
     ct_dict = {}
     for i, count in enumerate(counts):
-        decoded = decode_kmer(count, k, decoding)
-        ct_dict[decoded] = count
+        if count > 0:
+            decoded = decode_kmer(i, k, decoding)
+            ct_dict[decoded] = count
 
     return ct_dict
 
@@ -117,7 +118,7 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     counts = [0] * 2 ** (2 * k)
 
     if k > len(text):
-        return counts
+        return convert_to_dict(counts, k)
 
     # Encode the sequence bit-wise and use memoryview to expose the C-level buffer interface
     buffer = memoryview(pack_dna(text))
