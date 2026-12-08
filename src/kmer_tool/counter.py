@@ -105,17 +105,13 @@ def convert_to_dict(counts: list[int], k: int) -> dict[str, int]:
 
     return ct_dict
 
-def count_kmers(text: str, k: int) -> dict[str, int]:
+def count_kmers(text: str, k: int, counts: list[int]) -> dict[str, int]:
     """Count overlapping, case-sensitive k-mers in uppercase DNA text.
 
     Return only observed k-mers with positive integer counts. Return an empty
     dictionary if k exceeds len(text). The CLI guarantees k >= 1 and A/C/G/T input.
     Reverse complements are counted separately.
     """
-
-    # Create an empty array where we can store counts with direct indexing
-    # Note: this direct indexing approach may cause memory issues at large k
-    counts = [0] * 2 ** (2 * k)
 
     if k > len(text):
         return convert_to_dict(counts, k)
@@ -187,4 +183,4 @@ def count_kmers(text: str, k: int) -> dict[str, int]:
     #     if count > 0:
     #         print(i, decode_kmer(i, k, decoding), count)
 
-    return convert_to_dict(counts, k)
+    return counts
